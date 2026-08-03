@@ -1,0 +1,87 @@
+{% extends "tools/tool_base.html" %}
+{% block subtitle %}秒级、毫秒级时间戳与本地日期时间互转。{% endblock %}
+{% block content %}
+<section class="tool-card-panel">
+  <h3>当前时间戳</h3>
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="currentSeconds">秒级时间戳</label>
+      <input id="currentSeconds" readonly>
+    </div>
+    <div class="form-group">
+      <label for="currentMillis">毫秒级时间戳</label>
+      <input id="currentMillis" readonly>
+    </div>
+  </div>
+  <div class="tool-actions">
+    <button class="tool-btn primary" onclick="refreshNow()">刷新当前时间</button>
+    <button class="tool-btn success" onclick="copyValue('currentSeconds')">复制秒级</button>
+    <button class="tool-btn success" onclick="copyValue('currentMillis')">复制毫秒级</button>
+  </div>
+</section>
+<section class="tool-card-panel">
+  <h3>时间戳转日期</h3>
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="timestampInput">时间戳</label>
+      <input id="timestampInput" placeholder="例如：1717214400 或 1717214400000">
+    </div>
+    <div class="form-group">
+      <label for="dateOutput">日期时间</label>
+      <input id="dateOutput" readonly>
+    </div>
+  </div>
+  <div class="tool-actions">
+    <button class="tool-btn primary" onclick="timestampToDate()">转换为日期</button>
+    <button class="tool-btn success" onclick="copyValue('dateOutput')">复制日期</button>
+  </div>
+</section>
+<section class="tool-card-panel">
+  <h3>日期转时间戳</h3>
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="dateInput">日期时间</label>
+      <input type="datetime-local" id="dateInput">
+    </div>
+    <div class="form-group">
+      <label for="timestampOutput">转换结果</label>
+      <textarea id="timestampOutput" readonly></textarea>
+    </div>
+  </div>
+  <div class="tool-actions">
+    <button class="tool-btn primary" onclick="dateToTimestamp()">转换为时间戳</button>
+    <button class="tool-btn success" onclick="copyValue('timestampOutput')">复制结果</button>
+  </div>
+</section>
+<script>
+function pad(n) { return String(n).padStart(2, '0'); }
+function formatDate(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function refreshNow() {
+  const now = Date.now();
+  document.getElementById('currentSeconds').value = Math.floor(now / 1000);
+  document.getElementById('currentMillis').value = now;
+}
+function timestampToDate() {
+  const raw = document.getElementById('timestampInput').value.trim();
+  if (!raw || !/^\d+$/.test(raw)) return alert('请输入有效时间戳');
+  const value = raw.length === 10 ? Number(raw) * 1000 : Number(raw);
+  document.getElementById('dateOutput').value = formatDate(new Date(value));
+}
+function dateToTimestamp() {
+  const raw = document.getElementById('dateInput').value;
+  if (!raw) return alert('请选择日期时间');
+  const time = new Date(raw).getTime();
+  document.getElementById('timestampOutput').value = `秒级：${Math.floor(time / 1000)}\n毫秒级：${time}`;
+}
+function copyValue(id) {
+  const el = document.getElementById(id);
+  if (!el.value.trim()) return alert('没有可复制的内容');
+  el.select();
+  document.execCommand('copy');
+}
+refreshNow();
+setInterval(refreshNow, 1000);
+</script>
+{% endblock %}

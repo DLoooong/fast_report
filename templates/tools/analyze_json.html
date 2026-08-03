@@ -1,0 +1,109 @@
+{% extends "tools/tool_base.html" %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>{% endblock %}
+{% block subtitle %}解析JSON数据，自动扁平化对象并以表格方式查看、导出。{% endblock %}
+{% block content %}
+<section class="tool-card-panel">
+  <div class="form-group">
+    <label for="jsonInput">JSON数据</label>
+    <textarea id="jsonInput" placeholder='支持对象或数组，例如：[{"riskName":"示例风险","riskLevel":"高","score":90}]'></textarea>
+  </div>
+  <div class="tool-actions">
+    <button class="tool-btn primary" onclick="parseRiskJson()">解析 JSON</button>
+    <button class="tool-btn success" onclick="exportExcel()">导出 Excel</button>
+    <button class="tool-btn secondary" onclick="exportCsv()">导出 CSV</button>
+    <button class="tool-btn danger" onclick="clearAll()">清空</button>
+  </div>
+  <div id="message" class="tool-message"></div>
+</section>
+<section class="tool-card-panel">
+  <h3>解析结果</h3>
+  <div class="table-responsive" id="tableWrap"><div class="tool-note">请先输入 JSON 并点击解析。</div></div>
+</section>
+<script>
+let parsedRows = [];
+let parsedHeaders = [];
+
+function flattenObject(obj, prefix = '', out = {}) {
+  Object.keys(obj || {}).forEach(key => {
+    const value = obj[key];
+    const nextKey = prefix ? `${prefix}.${key}` : key;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      flattenObject(value, nextKey, out);
+    } else if (Array.isArray(value)) {
+      out[nextKey] = value.map(item => typeof item === 'object' ? JSON.stringify(item) : item).join('; ');
+    } else {
+      out[nextKey] = value ?? '';
+    }
+  });
+  return out;
+}
+
+function normalizeData(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data.data)) return data.data;
+  if (Array.isArray(data.list)) return data.list;
+  if (Array.isArray(data.rows)) return data.rows;
+  if (Array.isArray(data.result)) return data.result;
+  return [data];
+}
+
+function parseRiskJson() {
+  const input = document.getElementById('jsonInput').value.trim();
+  if (!input) return alert('请输入 JSON 内容');
+  try {
+    const data = JSON.parse(input);
+    parsedRows = normalizeData(data).map(item => flattenObject(item));
+    parsedHeaders = [...new Set(parsedRows.flatMap(row => Object.keys(row)))];
+    renderTable();
+    document.getElementById('message').textContent = `解析完成，共 ${parsedRows.length} 条记录，${parsedHeaders.length} 个字段。`;
+  } catch (error) {
+    alert(`JSON 解析失败：${error.message}`);
+  }
+}
+
+function renderTable() {
+  if (!parsedRows.length) {
+    document.getElementById('tableWrap').innerHTML = '<div class="tool-note">没有解析结果。</div>';
+    return;
+  }
+  const thead = `<thead><tr>${parsedHeaders.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
+  const tbody = `<tbody>${parsedRows.map(row => `<tr>${parsedHeaders.map(h => `<td>${escapeHtml(row[h] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  document.getElementById('tableWrap').innerHTML = `<table>${thead}${tbody}</table>`;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[char]));
+}
+
+function exportExcel() {
+  if (!parsedRows.length) return alert('请先解析 JSON');
+  const ws = XLSX.utils.json_to_sheet(parsedRows, { header: parsedHeaders });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'JSON数据解析');
+  XLSX.writeFile(wb, 'JSON数据解析.xlsx');
+}
+
+function exportCsv() {
+  if (!parsedRows.length) return alert('请先解析 JSON');
+  const csv = [parsedHeaders.join(',')].concat(parsedRows.map(row => parsedHeaders.map(h => `"${String(row[h] ?? '').replace(/"/g, '""')}"`).join(','))).join('\n');
+  downloadText(csv, 'JSON数据解析.csv', 'text/csv;charset=utf-8');
+}
+
+function downloadText(content, filename, type) {
+  const blob = new Blob(['\ufeff' + content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function clearAll() {
+  document.getElementById('jsonInput').value = '';
+  document.getElementById('message').textContent = '';
+  parsedRows = [];
+  parsedHeaders = [];
+  renderTable();
+}
+</script>
+{% endblock %}

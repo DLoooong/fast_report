@@ -1,0 +1,462 @@
+{% extends "tools/tool_base.html" %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>{% endblock %}
+{% block subtitle %}上传表结构 Excel，生成 Hive 或 PostgreSQL 建表 DDL。{% endblock %}
+{% block content %}
+<section class="tool-card-panel excel2ddl-panel">
+  <div class="form-group">
+    <label for="excel-file">上传 Excel 文件</label>
+    <div class="excel-file-row">
+      <input type="file" id="excel-file" accept=".xlsx,.xls">
+      <button id="download-sample" class="tool-btn secondary" type="button">下载模板文件</button>
+    </div>
+    <p class="tool-note">请上传包含表结构信息的 Excel 文件（A-G 列：表名、中文名、字段名、数据类型、长度、值域及说明、约束条件）。</p>
+  </div>
+
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="db-type">选择数据库类型</label>
+      <select id="db-type">
+        <option value="hive">Hive</option>
+        <option value="postgresql">PostgreSQL</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="hive-options" class="db-options">
+    <div class="form-group">
+      <label for="is-partitioned">是否分区表</label>
+      <select id="is-partitioned">
+        <option value="no">否</option>
+        <option value="yes">是</option>
+      </select>
+    </div>
+    <div id="partition-fields" style="display: none;">
+      <div class="form-group">
+        <label>分区字段设置方式</label>
+        <label class="radio-line"><input type="radio" id="partition-by-name" name="partition-method" value="name" checked> 手动输入分区字段</label>
+        <label class="radio-line"><input type="radio" id="partition-by-excel" name="partition-method" value="excel"> 从 Excel 中选择分区字段</label>
+      </div>
+      <div id="manual-partition-fields" class="tool-grid-2">
+        <div class="form-group">
+          <label for="partition-field-name">分区字段英文名</label>
+          <input type="text" id="partition-field-name" placeholder="例如：dt">
+        </div>
+        <div class="form-group">
+          <label for="partition-field-comment">分区字段中文注释</label>
+          <input type="text" id="partition-field-comment" placeholder="例如：数据日期">
+        </div>
+      </div>
+      <div id="excel-partition-fields" style="display: none;">
+        <div class="form-group">
+          <label for="partition-field-chinese-name">分区字段中文名</label>
+          <input type="text" id="partition-field-chinese-name" placeholder="例如：日分区字段">
+          <p class="tool-note">请输入 Excel 中分区字段对应的中文名称。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="postgresql-options" class="db-options" style="display: none;">
+    <label class="radio-line"><input type="checkbox" id="use-first-as-pk"> 将第一个字段作为唯一主键约束</label>
+  </div>
+
+  <div class="tool-actions">
+    <button id="generate-btn" class="tool-btn primary" type="button" disabled>生成 DDL</button>
+    <button id="download-btn" class="tool-btn success" type="button" disabled>下载 SQL 文件</button>
+    <button id="reset-btn" class="tool-btn danger" type="button">重置</button>
+  </div>
+  <div id="excel-message" class="tool-message"></div>
+</section>
+
+<section class="tool-card-panel">
+  <h3>DDL 生成结果</h3>
+  <textarea id="ddl-output" readonly placeholder="DDL 会显示在这里"></textarea>
+</section>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  let excelData = null;
+  let ddlOutput = '';
+
+  document.getElementById('db-type').addEventListener('change', function() {
+    const dbType = this.value;
+    document.querySelectorAll('.db-options').forEach(el => {
+      el.style.display = 'none';
+    });
+    if (dbType === 'hive') {
+      document.getElementById('hive-options').style.display = 'block';
+    } else if (dbType === 'postgresql') {
+      document.getElementById('postgresql-options').style.display = 'block';
+    }
+  });
+
+  document.getElementById('is-partitioned').addEventListener('change', function() {
+    const isPartitioned = this.value === 'yes';
+    document.getElementById('partition-fields').style.display = isPartitioned ? 'block' : 'none';
+  });
+
+  document.querySelectorAll('input[name="partition-method"]').forEach(radio => {
+    radio.addEventListener('change', function() {
+      if (this.value === 'name') {
+        document.getElementById('manual-partition-fields').style.display = 'grid';
+        document.getElementById('excel-partition-fields').style.display = 'none';
+      } else {
+        document.getElementById('manual-partition-fields').style.display = 'none';
+        document.getElementById('excel-partition-fields').style.display = 'block';
+      }
+    });
+  });
+
+  document.getElementById('download-sample').addEventListener('click', function() {
+    const a = document.createElement('a');
+    a.href = '/app/tools/excel2ddl/template';
+    a.download = 'DDL生成模板.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  });
+
+  document.getElementById('excel-file').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(event) {
+      try {
+        const data = new Uint8Array(event.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonData = XLSX.utils.sheet_to_json(firstSheet, {
+          header: ['tableName', 'chineseName', 'fieldName', 'dataType', 'length', 'description', 'constraint'],
+          range: 1
+        });
+
+        excelData = processMergedCells(jsonData, firstSheet);
+
+        if (excelData.length > 0) {
+          document.getElementById('generate-btn').disabled = false;
+          document.getElementById('excel-message').textContent = `成功读取 ${excelData.length} 行数据。`;
+        } else {
+          alert('Excel 文件中没有有效数据');
+        }
+      } catch (error) {
+        alert('解析 Excel 文件出错: ' + error.message);
+        console.error(error);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
+  function processMergedCells(data, sheet) {
+    if (!sheet['!merges']) return data.filter(row => row.fieldName);
+
+    const mergedCells = sheet['!merges'];
+    const result = [];
+    let currentTableName = '';
+
+    for (let i = 0; i < data.length; i++) {
+      const row = data[i];
+      let isMerged = false;
+      for (const merge of mergedCells) {
+        if (i >= merge.s.r && i <= merge.e.r && merge.s.c === 0) {
+          isMerged = true;
+          break;
+        }
+      }
+
+      if (row.tableName) {
+        currentTableName = row.tableName;
+      }
+
+      if (isMerged && !row.tableName) {
+        row.tableName = currentTableName;
+      }
+
+      if (row.fieldName) {
+        result.push(row);
+      }
+    }
+
+    return result;
+  }
+
+  document.getElementById('generate-btn').addEventListener('click', function() {
+    if (!excelData || excelData.length === 0) {
+      alert('请先上传有效的 Excel 文件');
+      return;
+    }
+
+    const dbType = document.getElementById('db-type').value;
+    ddlOutput = generateDDL(excelData, dbType);
+
+    document.getElementById('ddl-output').value = ddlOutput;
+    document.getElementById('download-btn').disabled = !ddlOutput;
+  });
+
+  document.getElementById('download-btn').addEventListener('click', function() {
+    if (!ddlOutput) {
+      alert('没有可下载的 DDL 内容');
+      return;
+    }
+
+    const dbType = document.getElementById('db-type').value;
+    const fileName = `ddl_${dbType}_${new Date().toISOString().slice(0, 10)}.sql`;
+    const blob = new Blob([ddlOutput], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById('reset-btn').addEventListener('click', function() {
+    document.getElementById('excel-file').value = '';
+    document.getElementById('ddl-output').value = '';
+    document.getElementById('generate-btn').disabled = true;
+    document.getElementById('download-btn').disabled = true;
+    document.getElementById('excel-message').textContent = '';
+    excelData = null;
+    ddlOutput = '';
+  });
+
+  function generateDDL(data, dbType) {
+    const tables = {};
+    data.forEach(row => {
+      if (!tables[row.tableName]) {
+        tables[row.tableName] = [];
+      }
+      tables[row.tableName].push(row);
+    });
+
+    let ddl = '';
+
+    for (const [tableName, fields] of Object.entries(tables)) {
+      const tableInfo = parseTableName(tableName);
+      if (!tableInfo.englishName) {
+        console.warn(`无法解析表名: ${tableName}`);
+        continue;
+      }
+
+      ddl += `-- ${tableInfo.chineseName}\n`;
+      ddl += `CREATE TABLE ${tableInfo.englishName} (\n`;
+
+      const fieldLines = [];
+      let firstFieldName = '';
+      let partitionFieldName = '';
+      let partitionFieldComment = '';
+      const isHivePartitioned = dbType === 'hive' && document.getElementById('is-partitioned').value === 'yes';
+
+      if (isHivePartitioned) {
+        const partitionMethod = document.querySelector('input[name="partition-method"]:checked').value;
+
+        if (partitionMethod === 'name') {
+          partitionFieldName = document.getElementById('partition-field-name').value.trim();
+          partitionFieldComment = document.getElementById('partition-field-comment').value.trim();
+        } else {
+          const partitionChineseName = document.getElementById('partition-field-chinese-name').value.trim();
+          if (partitionChineseName) {
+            const partitionField = fields.find(f => f.chineseName === partitionChineseName);
+            if (partitionField) {
+              partitionFieldName = partitionField.fieldName;
+              partitionFieldComment = partitionField.chineseName;
+            } else {
+              console.warn(`未找到中文名为"${partitionChineseName}"的分区字段`);
+            }
+          }
+        }
+      }
+
+      fields.forEach((field, index) => {
+        if (index === 0) firstFieldName = field.fieldName;
+
+        if (isHivePartitioned && partitionFieldName && field.fieldName === partitionFieldName) {
+          return;
+        }
+
+        const fieldType = getFieldType(field, dbType);
+        const constraint = getFieldConstraint(field, dbType);
+        let comment = '';
+        if (dbType === 'hive' && field.chineseName) {
+          comment = ` COMMENT '${field.chineseName}'`;
+        }
+
+        fieldLines.push(`    ${field.fieldName} ${fieldType}${constraint}${comment}`);
+      });
+
+      ddl += fieldLines.join(',\n');
+
+      if (dbType === 'postgresql' && document.getElementById('use-first-as-pk').checked && firstFieldName) {
+        ddl += `,\n    PRIMARY KEY (${firstFieldName})`;
+      }
+
+      ddl += '\n)';
+
+      if (tableInfo.chineseName) {
+        if (dbType === 'hive') {
+          ddl += ` COMMENT '${tableInfo.chineseName}'`;
+        } else if (dbType === 'postgresql') {
+          ddl += `;\nCOMMENT ON TABLE ${tableInfo.englishName} IS '${tableInfo.chineseName}';\n`;
+        }
+      }
+
+      if (dbType === 'hive') {
+        if (isHivePartitioned && partitionFieldName) {
+          ddl += `\nPARTITIONED BY (${partitionFieldName} STRING${partitionFieldComment ? ` COMMENT '${partitionFieldComment}'` : ''})`;
+        }
+
+        ddl += `\nROW FORMAT DELIMITED FIELDS TERMINATED BY ','\nSTORED AS ORC`;
+      }
+
+      ddl += ';\n\n';
+
+      if (dbType === 'postgresql') {
+        fields.forEach(field => {
+          if (field.chineseName) {
+            ddl += `COMMENT ON COLUMN ${tableInfo.englishName}.${field.fieldName} IS '${field.chineseName}';\n`;
+          }
+        });
+        ddl += '\n';
+      }
+    }
+
+    return ddl;
+  }
+
+  function parseTableName(tableName) {
+    if (!tableName) return { chineseName: '', englishName: '' };
+
+    const match = tableName.match(/^([^([（]+)[([（]([^\])）]+)[)\])）]$/);
+    if (match) {
+      return {
+        chineseName: match[1].trim(),
+        englishName: match[2].trim()
+      };
+    }
+
+    const spaceSplit = tableName.split(/\s+/);
+    if (spaceSplit.length >= 2) {
+      return {
+        chineseName: spaceSplit.slice(0, -1).join(' ').trim(),
+        englishName: spaceSplit[spaceSplit.length - 1].trim()
+      };
+    }
+
+    return {
+      chineseName: '',
+      englishName: tableName.trim()
+    };
+  }
+
+  function getFieldType(field, dbType) {
+    const dataType = field.dataType ? field.dataType.trim().toLowerCase() : '';
+    const length = field.length ? field.length.toString().trim() : '';
+
+    switch (dbType) {
+      case 'hive':
+        switch (dataType) {
+          case '字符型':
+          case '变长字符型':
+          case 'geometry':
+            return 'STRING';
+          case '整型':
+            return 'INT';
+          case '日期型':
+            return 'DATE';
+          case '时间日期型':
+            return 'TIMESTAMP';
+          case '布尔型':
+            return 'BOOLEAN';
+          case '浮点型':
+            if (length.includes('.')) {
+              const [precision, scale] = length.split('.');
+              return `DECIMAL(${parseInt(precision) + parseInt(scale)}, ${scale})`;
+            }
+            return 'DECIMAL(10,2)';
+          default:
+            return 'STRING';
+        }
+
+      case 'postgresql':
+        switch (dataType) {
+          case '字符型':
+            return length ? `VARCHAR(${length})` : 'VARCHAR(255)';
+          case '变长字符型':
+            return 'VARCHAR';
+          case '整型':
+            return 'INTEGER';
+          case '日期型':
+            return 'DATE';
+          case '时间日期型':
+            return 'TIMESTAMP';
+          case '布尔型':
+            return 'BOOLEAN';
+          case '浮点型':
+            if (length.includes('.')) {
+              const [precision, scale] = length.split('.');
+              return `NUMERIC(${parseInt(precision) + parseInt(scale)}, ${scale})`;
+            }
+            return 'NUMERIC(10,2)';
+          case 'geometry':
+            return 'GEOMETRY(GEOMETRY, 4490)';
+          default:
+            return 'TEXT';
+        }
+
+      default:
+        return 'TEXT';
+    }
+  }
+
+  function getFieldConstraint(field, dbType) {
+    if (dbType !== 'postgresql') return '';
+
+    const constraint = field.constraint ? field.constraint.trim().toUpperCase() : '';
+    return constraint === 'M' ? ' NOT NULL' : '';
+  }
+});
+</script>
+
+<style>
+.excel-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.db-options {
+  margin: 15px 0;
+  padding: 15px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.radio-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+
+.tool-page .radio-line input {
+  width: auto;
+}
+
+#ddl-output {
+  min-height: 360px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+}
+
+@media (max-width: 768px) {
+  .excel-file-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
+{% endblock %}

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>报表管理系统</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<script src="/static/js/app.js?v=20260710-badge-contrast"></script>
+<!-- HTMX -->
+<script src="https://unpkg.com/htmx.org@1.9.10"></script>
+</head>
+<body>
+
+<!-- 用户管理 Toast 通知容器 -->
+<div class="um-toast-container"></div>
+
+{% block body %}{% endblock %}
+
+<!-- 全局复制提示 -->
+<div class="copy-tip" id="copy-tip">已复制到剪贴板</div>
+
+</body>
+</html>

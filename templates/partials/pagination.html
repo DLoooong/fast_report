@@ -1,0 +1,30 @@
+{% if pagination and pagination.total > 0 %}
+<div class="pagination">
+  <span>共 <b>{{ pagination.total }}</b> 条数据，每页 {{ pagination.page_size }} 条</span>
+  <div class="page-btns">
+    {% if pagination.page > 1 %}
+    <button class="page-btn" onclick="goToPage(1)">首页</button>
+    <button class="page-btn" onclick="goToPage({{ pagination.page - 1 }})">‹ 上一页</button>
+    {% else %}
+    <button class="page-btn" disabled>首页</button>
+    <button class="page-btn" disabled>‹ 上一页</button>
+    {% endif %}
+
+    {% set start_page = pagination.page - 2 %}
+    {% if start_page < 1 %}{% set start_page = 1 %}{% endif %}
+    {% set end_page = pagination.page + 2 %}
+    {% if end_page > pagination.total_pages %}{% set end_page = pagination.total_pages %}{% endif %}
+    {% for p in range(start_page, end_page + 1) %}
+    <button class="page-btn {{ 'active' if p == pagination.page }}" onclick="goToPage({{ p }})">{{ p }}</button>
+    {% endfor %}
+
+    {% if pagination.page < pagination.total_pages %}
+    <button class="page-btn" onclick="goToPage({{ pagination.page + 1 }})">下一页 ›</button>
+    <button class="page-btn" onclick="goToPage({{ pagination.total_pages }})">末页</button>
+    {% else %}
+    <button class="page-btn" disabled>下一页 ›</button>
+    <button class="page-btn" disabled>末页</button>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

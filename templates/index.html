@@ -1,0 +1,942 @@
+{% extends "base.html" %}
+{% block body %}
+
+<!-- ====================== 主界面 ====================== -->
+<div id="main-page">
+
+  <!-- 顶部导航 -->
+  <div class="topbar">
+    <div class="topbar-left">
+      <span>📊</span>
+      <span class="logo-text">报表管理系统</span>
+    </div>
+    <div class="topbar-right">
+      <div class="user-info">
+        <span>👤</span>
+        <span id="username-display">{{ user.username }}</span>
+        <span class="role-badge {{ 'admin' if user.role == 'admin' else '' }}">{{ '管理员' if user.role == 'admin' else '业务人员' }}</span>
+      </div>
+      <a href="/auth/logout" class="logout-btn">退出登录</a>
+    </div>
+  </div>
+
+  <!-- 主体 -->
+  <div class="main-body">
+    <!-- 侧边目录树 -->
+    <div class="sidebar" id="main-sidebar">
+      <div class="sidebar-header">
+        <span>目录导航</span>
+        <button class="sidebar-collapse-btn" onclick="toggleSidebar()" title="折叠侧边栏"></button>
+      </div>
+      <div class="sidebar-vertical-label">录<br>目</div>
+
+      {% macro render_reports_under(dir_id, level) %}
+        {% for r in reports %}
+          {% if r.directory_id == dir_id %}
+          <div class="tree-item level-{{ level }}" onclick="window.location.href='/app/reports/{{ r.id }}/view'">
+            <span class="tree-icon">📄</span><span>{{ r.name }}</span>
+          </div>
+          {% endif %}
+        {% endfor %}
+      {% endmacro %}
+
+      {% macro render_dynamic_directory(node, level) %}
+        <div class="tree-item level-{{ level }}" data-tree-key="dir-{{ node.id }}" onclick="toggleTreeChildren(this)">
+          <span class="tree-arrow"></span><span class="tree-icon">📁</span><span>{{ node.name }}</span>
+        </div>
+        <div class="tree-children collapsed">
+          {{ render_reports_under(node.id, level + 1) }}
+          {% for child in node.children %}
+            {{ render_dynamic_directory(child, level + 1) }}
+          {% endfor %}
+        </div>
+      {% endmacro %}
+
+      {% macro render_custom_child_directories(parent_nodes, level, fixed_names) %}
+        {% for parent in parent_nodes %}
+          {% for child in parent.children %}
+            {% if child.name not in fixed_names %}
+              {{ render_dynamic_directory(child, level) }}
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+      {% endmacro %}
+
+      <!-- 提前定义目录树和固定目录集合 -->
+      {% set tree = directory_tree %}
+      {% set fixed_names = ['报表管理'] %}
+
+      <!-- 报表管理 -->
+      {% set report_mgmt = tree | selectattr('name', 'equalto', '报表管理') | list %}
+      {% if report_mgmt %}
+      <div class="tree-item level-1" onclick="window.location.href='/app'">
+        <span class="tree-icon">🏠</span><span>首页</span>
+      </div>
+      {% endif %}
+
+      <!-- 动态目录（一级目录不在固定列表中） -->
+      {% for node in tree %}
+        {% if node.name not in fixed_names %}
+          {{ render_dynamic_directory(node, 1) }}
+        {% endif %}
+      {% endfor %}
+
+      <!-- 工具集 -->
+      {% if 'toolbox' in visible_nav_keys %}
+      <div class="tree-item level-1 {{ 'active' if page == 'tools' else '' }}" onclick="window.location.href='/app/tools'" style="border-top: 1px solid #f0f0f0; margin-top: 4px;">
+        <span class="tree-icon">🧰</span>
+        <span>工具集</span>
+      </div>
+      {% endif %}
+
+      <!-- 数据源管理（管理员可见） -->
+      {% if user.role == 'admin' %}
+      <div class="tree-item level-1" onclick="window.location.href='/app/datasources'" style="border-top: 1px solid #f0f0f0; margin-top: 4px;">
+        <span class="tree-icon">🗄️</span>
+        <span>数据源管理</span>
+      </div>
+      <div class="tree-item level-1" onclick="window.location.href='/app/users'">
+        <span class="tree-icon">👥</span>
+        <span>用户管理</span>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- 内容区域 -->
+    <div class="content">
+
+      <!-- ======= 消息提示 ======= -->
+      {% set msg = request.query_params.get('msg', '') %}
+      {% set error = request.query_params.get('error', '') %}
+      {% if msg %}
+      <div class="toast-msg" style="position:fixed;top:70px;right:20px;background:#43A047;color:#fff;padding:10px 20px;border-radius:6px;z-index:500;box-shadow:0 4px 12px rgba(0,0,0,.15);">✅ {{ msg }}</div>
+      <script>setTimeout(function(){var t=document.querySelector('.toast-msg');if(t)t.remove();},3000);</script>
+      {% endif %}
+      {% if error %}
+      <div class="toast-msg" style="position:fixed;top:70px;right:20px;background:#E53935;color:#fff;padding:10px 20px;border-radius:6px;z-index:500;box-shadow:0 4px 12px rgba(0,0,0,.15);">⚠️ {{ error }}</div>
+      <script>setTimeout(function(){var t=document.querySelector('.toast-msg');if(t)t.remove();},5000);</script>
+      {% endif %}
+
+      <!-- ======= 报表管理总览 ======= -->
+      <div class="page {{ 'active' if page == 'reports_manage' or page == 'home' else '' }}" id="page-reports-manage">
+        <div class="breadcrumb">首页 &gt; <span>首页</span></div>
+        <div class="page-header">
+          <div>
+            <div class="page-title">报表管理</div>
+            <div class="page-subtitle">管理和查看系统中所有配置的报表</div>
+          </div>
+          <div style="display:flex;gap:10px;">
+            {% if user.role == 'admin' %}
+            <a href="/app/reports/add" class="btn btn-primary">➕ 新增报表</a>
+            <button class="btn btn-default" onclick="openModal('modal-manage-dir')">🗂️ 目录管理</button>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if stats is defined %}
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-icon">👥</div>
+            <div class="stat-info"><div class="stat-num">{{ stats.total_users }}</div><div class="stat-label">用户总数</div></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon">🗄️</div>
+            <div class="stat-info"><div class="stat-num">{{ stats.total_datasources }}</div><div class="stat-label">数据源总数</div></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon">📁</div>
+            <div class="stat-info"><div class="stat-num">{{ stats.total_dirs }}</div><div class="stat-label">目录总数</div></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon">📊</div>
+            <div class="stat-info"><div class="stat-num">{{ stats.total_reports }}</div><div class="stat-label">报表总数</div></div>
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="table-wrap">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>报表名称</th><th>所属目录</th><th>数据源</th><th>创建时间</th><th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in reports %}
+                <tr>
+                  <td><b>{{ r.name }}</b></td>
+                  <td><span class="tag tag-blue">{{ r.directory_name or '—' }}</span></td>
+                  <td><span class="tag tag-purple">{{ r.data_source_name or '—' }}</span></td>
+                  <td>{{ r.created_at.strftime('%Y-%m-%d') if r.created_at else '' }}</td>
+                  <td>
+                    <div class="td-action">
+                      <a href="/app/reports/{{ r.id }}/view" class="btn btn-sm btn-default">查看</a>
+                      {% if user.role == 'admin' %}
+                      <button class="btn btn-sm btn-primary" onclick="openEditReport({{ r.id }})">编辑</button>
+                      <form method="post" action="/app/reports/{{ r.id }}/delete" style="display:inline" onsubmit="return confirm('确定删除报表「{{ r.name }}」吗？')">
+                        <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                      </form>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6"><div class="empty-state"><p>暂无报表，请管理员新增报表</p></div></td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======= 用户管理 ======= -->
+      {% if page == 'users' and user.role == 'admin' %}
+      <div class="page active" id="page-users">
+        <div class="breadcrumb">首页 &gt; <span>用户管理</span></div>
+        <div class="page-header">
+          <div>
+            <div class="page-title">用户管理</div>
+            <div class="page-subtitle">维护账号、角色与目录导航访问</div>
+          </div>
+        </div>
+
+        <!-- Tab 导航 -->
+        <div class="um-tab-nav">
+          <button class="um-tab-btn active" data-um-tab="users" onclick="umSwitchTab('users')">
+            <svg class="um-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            用户管理
+          </button>
+          <button class="um-tab-btn" data-um-tab="permissions" onclick="umSwitchTab('permissions')">
+            <svg class="um-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            目录导航访问
+          </button>
+        </div>
+
+        <!-- ===== 用户管理面板 ===== -->
+        <div class="um-panel active" id="um-panel-users">
+          <div class="um-card">
+            <div class="um-card-header">
+              <div class="um-card-title">用户列表 <span class="um-count-badge" id="umTotalCount">0</span></div>
+            </div>
+            <div class="um-card-body">
+              <!-- 工具栏 -->
+              <div class="um-toolbar">
+                <div class="um-toolbar-left">
+                  <div class="um-search-box">
+                    <svg class="um-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input type="text" class="um-search-input" id="umSearchInput" placeholder="搜索用户名..." oninput="umHandleSearch()">
+                  </div>
+                  <select class="um-filter-select" id="umRoleFilter" onchange="umHandleFilter()">
+                    <option value="">全部角色</option>
+                    <option value="admin">管理员</option>
+                    <option value="user">业务人员</option>
+                  </select>
+                </div>
+                <div class="um-toolbar-right">
+                  <button class="btn btn-default btn-sm" onclick="umResetFilters()">重置</button>
+                  <button class="btn btn-primary btn-sm" onclick="umOpenCreateModal()">
+                    <svg class="um-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    新增用户
+                  </button>
+                </div>
+              </div>
+
+              <!-- 批量操作栏 -->
+              <div class="um-batch-bar" id="umBatchBar" style="display:none;">
+                <span class="um-batch-info">已选择 <strong id="umBatchCount">0</strong> 项</span>
+                <button class="btn btn-danger btn-sm" onclick="umOpenBatchDeleteModal()">批量删除</button>
+                <button class="btn btn-default btn-sm" onclick="umClearSelection()">取消选择</button>
+              </div>
+
+              <!-- 表格 -->
+              <div class="um-table-wrapper">
+                <table class="um-data-table">
+                  <thead>
+                    <tr>
+                      <th class="um-checkbox-cell"><input type="checkbox" class="um-custom-checkbox" id="umSelectAll" onchange="umToggleSelectAll(this)"></th>
+                      <th>用户</th>
+                      <th>角色</th>
+                      <th>创建时间</th>
+                      <th class="um-action-cell">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="umTableBody"></tbody>
+                </table>
+              </div>
+
+              <!-- 空状态 -->
+              <div class="um-empty-state" id="umEmptyState" style="display:none;">
+                <svg class="um-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <div class="um-empty-title">未找到匹配的用户</div>
+                <div class="um-empty-desc">尝试调整搜索条件或筛选器</div>
+              </div>
+            </div>
+
+            <!-- 分页 -->
+            <div class="um-pagination" id="umPagination">
+              <div class="um-pagination-info" id="umPaginationInfo"></div>
+              <div class="um-pagination-controls" id="umPaginationControls"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== 目录导航访问设置面板 ===== -->
+        <div class="um-panel" id="um-panel-permissions">
+          <div class="um-card">
+            <div class="um-card-header">
+              <div class="um-card-title">
+                <svg class="um-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                目录导航访问设置
+              </div>
+            </div>
+            <div class="um-card-body">
+              <div class="um-perm-layout">
+                <!-- 左侧：用户列表 -->
+                <div class="um-user-list-panel">
+                  <div class="um-user-list-panel-header">
+                    <div class="um-search-box" style="flex:1;">
+                      <svg class="um-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      <input type="text" class="um-search-input" id="umPermUserSearch" placeholder="搜索用户..." oninput="umRenderPermUserList()" style="width:100%;">
+                    </div>
+                  </div>
+                  <div class="um-user-list-items" id="umPermUserList"></div>
+                </div>
+
+                <!-- 右侧：目录导航访问配置 -->
+                <div class="um-perm-panel">
+                  <div class="um-perm-panel-header">
+                    <div class="um-perm-header-info">
+                      <svg class="um-tab-icon" style="color:var(--primary);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                      <span class="um-perm-selected-name" id="umPermSelectedName">请选择用户</span>
+                    </div>
+                    <div class="um-perm-tree-actions" id="umPermActions" style="display:none;">
+                      <button class="btn btn-default btn-sm" onclick="umExpandAllPerm(true)">全部展开</button>
+                      <button class="btn btn-default btn-sm" onclick="umExpandAllPerm(false)">全部收起</button>
+                      <button class="btn btn-default btn-sm" onclick="umSelectAllPerm(true)">目录全选</button>
+                      <button class="btn btn-default btn-sm" onclick="umSelectAllPerm(false)">目录全不选</button>
+                      <button class="btn btn-primary btn-sm" onclick="umSavePermissions()">
+                        <svg class="um-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                        保存目录访问
+                      </button>
+                    </div>
+                  </div>
+                  <div class="um-perm-tree-container" id="umPermTree">
+                    <div class="um-empty-state">
+                      <svg class="um-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                      <div class="um-empty-title">未选择用户</div>
+                      <div class="um-empty-desc">请从左侧列表选择一个用户来配置目录导航访问</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== 用户管理模态框 ===== -->
+
+      <!-- 新增/编辑用户模态框 -->
+      <div class="modal-overlay" id="modal-um-user">
+        <div class="modal" style="width:520px;">
+          <div class="modal-header">
+            <h3 id="umModalTitle">新增用户</h3>
+            <button class="modal-close" onclick="closeModal('modal-um-user')">✕</button>
+          </div>
+          <div class="modal-body">
+            <form id="umUserForm" onsubmit="return false;">
+              <input type="hidden" id="umFormUserId" value="">
+              <div class="form-row">
+                <div class="form-field">
+                  <label>用户名 <span class="required">*</span></label>
+                  <input type="text" id="umFormUsername" placeholder="请输入用户名（至少2个字符）" maxlength="20" autocomplete="off">
+                  <div class="um-form-error" id="umErrorUsername" style="display:none;"></div>
+                </div>
+                <div class="form-field" id="umPasswordField">
+                  <label>密码 <span class="required">*</span></label>
+                  <input type="password" id="umFormPassword" placeholder="请输入初始密码（至少6位）" autocomplete="new-password">
+                  <div class="um-form-error" id="umErrorPassword" style="display:none;"></div>
+                </div>
+              </div>
+              <div class="form-row single">
+                <div class="form-field">
+                  <label>角色 <span class="required">*</span></label>
+                  <select id="umFormRole">
+                    <option value="user">业务人员</option>
+                    <option value="admin">管理员</option>
+                  </select>
+                  <div class="um-form-hint" id="umRoleHint">管理员默认可访问全部目录导航；业务人员可在「目录导航访问」中单独配置。</div>
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" onclick="closeModal('modal-um-user')">取消</button>
+            <button class="btn btn-primary" onclick="umSubmitUserForm()">确认</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 重置密码模态框 -->
+      <div class="modal-overlay" id="modal-um-password">
+        <div class="modal" style="width:440px;">
+          <div class="modal-header">
+            <h3>🔑 重置密码</h3>
+            <button class="modal-close" onclick="closeModal('modal-um-password')">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-info">💡 为用户「<strong id="umPasswordUsername"></strong>」设置新密码，保存后立即生效。</div>
+            <form id="umPasswordForm" onsubmit="return false;">
+              <input type="hidden" id="umPasswordUserId" value="">
+              <div class="form-row single">
+                <div class="form-field">
+                  <label>新密码 <span class="required">*</span></label>
+                  <input type="password" id="umNewPassword" placeholder="请输入新密码（至少6位）" autocomplete="new-password">
+                  <div class="um-form-error" id="umErrorNewPassword" style="display:none;"></div>
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" onclick="closeModal('modal-um-password')">取消</button>
+            <button class="btn btn-primary" onclick="umSubmitPasswordForm()">重置密码</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 删除确认模态框 -->
+      <div class="modal-overlay" id="modal-um-delete">
+        <div class="modal" style="width:460px;">
+          <div class="modal-header">
+            <h3 style="color:var(--danger);">⚠️ 确认删除</h3>
+            <button class="modal-close" onclick="closeModal('modal-um-delete')">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="um-delete-warning">
+              此操作将<strong>永久删除</strong>选中的用户，删除后无法恢复。请谨慎操作，确认后点击"确认删除"。
+            </div>
+            <div class="um-delete-user-list" id="umDeleteUserList"></div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" onclick="closeModal('modal-um-delete')">取消</button>
+            <button class="btn btn-danger" onclick="umConfirmDelete()">确认删除</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 目录导航访问保存隐藏表单 -->
+      <form id="umPermForm" method="post" style="display:none;">
+        <input type="hidden" name="role" id="umPermRole" value="">
+        <div id="umPermHiddenInputs"></div>
+      </form>
+
+      <!-- 用户管理数据 -->
+      <script>
+      window.UM_DATA = {
+        users: [
+          {% for u in managed_users %}
+          {
+            id: {{ u.id }},
+            username: {{ u.username | asjson | safe }},
+            role: {{ u.role | asjson | safe }},
+            created_at: {{ (u.created_at.strftime('%Y-%m-%d') if u.created_at else '') | asjson | safe }},
+            is_self: {{ (u.id == user.user_id) | asjson | safe }},
+            dir_ids: [{% for did in u.permission_directory_ids %}{{ did }}{% if not loop.last %},{% endif %}{% endfor %}],
+            nav_keys: [{% for k in u.permission_nav_keys %}{{ k | asjson | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
+            report_ids: [{% for rid in u.permission_report_ids %}{{ rid }}{% if not loop.last %},{% endif %}{% endfor %}],
+            report_permission_enabled: {{ u.report_permission_enabled | asjson | safe }}
+          }{% if not loop.last %},{% endif %}
+          {% endfor %}
+        ],
+        directories: [
+          {% for d in permission_directories %}
+          { id: {{ d.id }}, name: {{ d.name | asjson | safe }}, parent_id: {% if d.parent_id %}{{ d.parent_id }}{% else %}null{% endif %} }{% if not loop.last %},{% endif %}
+          {% endfor %}
+        ],
+        reports: [
+          {% for r in permission_reports %}
+          { id: {{ r.id }}, name: {{ r.name | asjson | safe }}, directory_id: {% if r.directory_id %}{{ r.directory_id }}{% else %}null{% endif %}, directory_name: {{ (r.directory_name or '未分配目录') | asjson | safe }} }{% if not loop.last %},{% endif %}
+          {% endfor %}
+        ],
+        navItems: [
+          {% for item in permission_nav_items %}
+          { key: {{ item.key | asjson | safe }}, label: {{ item.label | asjson | safe }} }{% if not loop.last %},{% endif %}
+          {% endfor %}
+        ],
+        currentUserId: {{ user.user_id }}
+      };
+      </script>
+      {% endif %}
+
+      <!-- ======= 报表查看页（动态） ======= -->
+      {% if page == 'report_view' %}
+      <div class="page active" id="page-report-view-{{ report.id }}">
+        <div class="breadcrumb">{{ report.directory_name or '报表管理' }} &gt; <span>{{ report.name }}</span></div>
+        <div class="page-header">
+          <div>
+            <div class="page-title">{{ report.name }}</div>
+          </div>
+          <button class="btn btn-success" onclick="exportReport({{ report.id }})">⬇️ 导出 Excel</button>
+        </div>
+
+        <!-- 筛选工具栏 -->
+        {% set field_configs = report.field_configs or [] %}
+        {% set has_date_field = false %}
+        {% set filterable_fields = [] %}
+        {% for fc in field_configs %}
+          {% set disp = fc.get('display', {}) %}
+          {% if disp.get('type') == 'date_field' %}{% set has_date_field = true %}{% endif %}
+          {% if fc.get('filterable') %}{% set _ = filterable_fields.append(fc) %}{% endif %}
+        {% endfor %}
+
+        <div class="toolbar" id="report-toolbar-{{ report.id }}">
+          {% if has_date_field or report.date_field %}
+          <div class="toolbar-item date-filter-label">
+            <span class="date-filter-icon">◷</span>
+            <span>日期</span>
+          </div>
+          <div class="toolbar-item date-range-item">
+            <button type="button" class="date-range-trigger" onclick="toggleDateRangePanel({{ report.id }})">
+              <span class="date-icon">▦</span>
+              <span id="date-range-label-{{ report.id }}">{{ today }} <b>至</b> {{ today }}</span>
+            </button>
+            <input type="hidden" id="start-date-{{ report.id }}" value="{{ today }}">
+            <input type="hidden" id="end-date-{{ report.id }}" value="{{ today }}">
+            <div class="date-range-panel" id="date-range-panel-{{ report.id }}">
+              <div class="date-picker-head">
+                <button type="button" onclick="changeDatePickerMonth({{ report.id }}, -1)">‹</button>
+                <strong id="date-picker-title-{{ report.id }}"></strong>
+                <button type="button" onclick="changeDatePickerMonth({{ report.id }}, 1)">›</button>
+              </div>
+              <div class="date-picker-weekdays">
+                <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+              </div>
+              <div class="date-picker-grid" id="date-picker-grid-{{ report.id }}"></div>
+              <div class="date-picker-status" id="date-picker-status-{{ report.id }}">点击日期选择单日，再点击另一个日期选择范围</div>
+              <div class="date-picker-actions">
+                <button type="button" class="btn btn-default btn-sm" onclick="clearDateRange({{ report.id }})">清除</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="confirmDateRange({{ report.id }})">确认</button>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          {% for fc in filterable_fields %}
+          {% set fcfg = fc.get('filter_config', {}) %}
+          {% set mode = fcfg.get('mode', 'single') %}
+          {% set is_date_filter = fcfg.get('is_date') or mode == 'date' %}
+          {% if mode == 'date' %}{% set mode = 'multi' %}{% endif %}
+          {% set options = fcfg.get('options', []) or [] %}
+          {% set source = fcfg.get('source') or ('manual' if options else 'dynamic') %}
+          {% set default_val = fcfg.get('default_value', '') or '' %}
+          {% if is_date_filter and default_val %}{% set default_val = resolve_date_filter_default_value(default_val) %}{% endif %}
+          {% if is_date_filter and not default_val %}{% set default_val = today %}{% endif %}
+          <div class="toolbar-item">
+            <label>{{ fc.get('header', fc.name) or fc.name }}：</label>
+            {% if is_date_filter %}
+            <div class="filter-date-picker" data-mode="{{ mode }}">
+              <button type="button" class="filter-date-trigger" id="filter-date-label-{{ report.id }}-{{ fc.name }}" onclick="toggleFilterDatePanel({{ report.id }}, '{{ fc.name }}', '{{ mode }}')">
+                {{ default_val or '请选择日期' }}
+              </button>
+              <input type="hidden" name="filter_{{ fc.name }}" id="filter-date-value-{{ report.id }}-{{ fc.name }}" value="{{ default_val if mode == 'single' else '' }}">
+              <input type="hidden" name="filter_{{ fc.name }}_start" id="filter-date-start-{{ report.id }}-{{ fc.name }}" value="{{ default_val if mode == 'multi' else '' }}">
+              <input type="hidden" name="filter_{{ fc.name }}_end" id="filter-date-end-{{ report.id }}-{{ fc.name }}" value="{{ default_val if mode == 'multi' else '' }}">
+              <div class="date-range-panel filter-date-panel" id="filter-date-panel-{{ report.id }}-{{ fc.name }}">
+                <div class="date-picker-head">
+                  <button type="button" onclick="changeFilterDateMonth({{ report.id }}, '{{ fc.name }}', -1)">‹</button>
+                  <strong id="filter-date-title-{{ report.id }}-{{ fc.name }}"></strong>
+                  <button type="button" onclick="changeFilterDateMonth({{ report.id }}, '{{ fc.name }}', 1)">›</button>
+                </div>
+                <div class="date-picker-weekdays">
+                  <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+                </div>
+                <div class="date-picker-grid" id="filter-date-grid-{{ report.id }}-{{ fc.name }}"></div>
+                <div class="date-picker-status" id="filter-date-status-{{ report.id }}-{{ fc.name }}">{{ '单选日期' if mode == 'single' else '选择起止日期范围' }}</div>
+                <div class="date-picker-actions">
+                  <button type="button" class="btn btn-default btn-sm" onclick="clearFilterDate({{ report.id }}, '{{ fc.name }}')">清除</button>
+                  <button type="button" class="btn btn-primary btn-sm" onclick="confirmFilterDate({{ report.id }}, '{{ fc.name }}')">确认</button>
+                </div>
+              </div>
+            </div>
+            {% elif mode == 'multi' or mode == 'single' %}
+            {% if source == 'dynamic' %}
+            <span id="filter-wrap-{{ report.id }}-{{ fc.name | dom_id }}" class="{{ 'multi-filter-host' if mode == 'multi' else '' }}" data-field-name="{{ fc.name }}" data-default-values="{{ default_val }}">
+              {% if mode == 'multi' %}
+              <button type="button" class="multi-filter-trigger loading" disabled>加载中...</button>
+              <script>setTimeout(function(){loadFilterOptions({{ report.id }}, {{ fc.name | asjson | safe }}, '{{ mode }}');}, 0);</script>
+              {% else %}
+              <select style="max-width:180px" disabled><option>加载中...</option></select>
+              <script>setTimeout(function(){loadFilterOptions({{ report.id }}, {{ fc.name | asjson | safe }}, '{{ mode }}');}, 0);</script>
+              {% endif %}
+            </span>
+            {% else %}
+            <input type="text" name="filter_{{ fc.name }}" placeholder="搜索{{ fc.get('header', fc.name) }}..." value="{{ default_val }}" style="width:130px" onchange="refreshReport({{ report.id }})">
+            {% endif %}
+            {% else %}
+            <input type="text" name="filter_{{ fc.name }}" placeholder="搜索{{ fc.get('header', fc.name) }}..." value="{{ default_val }}" style="width:130px" onchange="refreshReport({{ report.id }})">
+            {% endif %}
+          </div>
+          {% endfor %}
+
+          {# 兼容旧格式 filter_fields #}
+          {% if not field_configs and report.filter_fields %}
+          {% set ff_raw = report.filter_fields or '[]' %}
+          {% if ff_raw is string %}{% set ff_list = ff_raw|fromjson %}{% else %}{% set ff_list = ff_raw %}{% endif %}
+          {% for f in ff_list %}
+          <div class="toolbar-item">
+            <label>{{ f.name if f.name is defined else f }}：</label>
+            {% if f.type == 'date' %}
+            <input type="date" name="filter_{{ f.name }}" onchange="refreshReport({{ report.id }})" style="width:140px">
+            {% else %}
+            <input type="text" name="filter_{{ f.name }}" placeholder="搜索..." style="width:130px" onchange="refreshReport({{ report.id }})">
+            {% endif %}
+          </div>
+          {% endfor %}
+          {% endif %}
+
+          <div class="toolbar-spacer"></div>
+          <button class="btn btn-primary" onclick="refreshReport({{ report.id }})">🔍 查询</button>
+          {% if has_date_field or report.date_field %}
+          <button class="btn btn-primary" onclick="resetDateRange({{ report.id }})">↻ 重置</button>
+          {% endif %}
+        </div>
+
+        <!-- 数据表格 -->
+        <div class="table-wrap">
+          <div class="table-scroll" id="report-data-{{ report.id }}">
+            {% include "partials/report_table.html" %}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- ======= 新增报表 ======= -->
+      <div class="page {{ 'active' if page == 'add_report' }}" id="page-add-report">
+        <div class="breadcrumb">首页 &gt; <span>新增报表</span></div>
+        <div class="page-header">
+          <div><div class="page-title">新增报表</div><div class="page-subtitle">通过自定义 SQL 语句配置新报表（仅管理员）</div></div>
+        </div>
+        {% if user.role != 'admin' %}
+        <div class="no-permission" style="display:block; background:#fff9f9; border:1px solid #ffcdd2; border-radius:8px; padding:20px; text-align:center; color:#c62828; font-size:14px;">
+          <p>⛔ 您没有权限操作此功能，请使用管理员账号登录</p>
+        </div>
+        {% else %}
+        <div class="table-wrap" style="padding:24px;">
+          <form method="post" action="/app/reports/create" id="add-report-form-el">
+
+            <!-- === 第一步：基本信息（置顶）=== -->
+            <div class="section-title">第一步：填写报表基本信息</div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>报表名称 <span class="required">*</span></label>
+                <input type="text" name="name" placeholder="请输入报表名称" required>
+              </div>
+              <div class="form-field">
+                <label>数据源</label>
+                <select name="data_source_id">
+                  <option value="">— 默认（PostgreSQL）—</option>
+                  {% for ds in get_all_datasources() %}
+                  <option value="{{ ds.id }}">{{ ds.name }} ({{ ds.db_type }})</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-field">
+                <label>所属目录</label>
+                <select name="directory_id">
+                  <option value="">— 不指定目录 —</option>
+                  {% for d in all_directories %}
+                  {% if not (d.name == '报表管理' or d.name.startswith('报表管理 / ')) %}
+                  <option value="{{ d.id }}">{{ d.name }}</option>
+                  {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+
+            <hr class="form-divider">
+
+            <!-- === 第二步：SQL === -->
+            <div class="section-title">第二步：编写 SQL 查询语句</div>
+            <div class="alert alert-info">💡 SQL 语句必须返回非空结果集，校验超时时间为 10 秒。支持使用日期变量<code>${today}</code><code>${yesterday}</code>，格式：YYYY-MM-DD</div>
+            <div class="form-row single">
+              <div class="form-field">
+                <label>SQL 语句 <span class="required">*</span></label>
+                <textarea class="sql-editor" name="sql_statement" id="sql-input" placeholder="SELECT * FROM your_table WHERE stat_date = '${date}' LIMIT 100;" required>SELECT
+                  city,
+                  device_source,
+                  COUNT(*) AS total_devices,
+                  SUM(CASE WHEN status = 'online' THEN 1 ELSE 0 END) AS online_count,
+                  stat_date
+                FROM device_status
+                WHERE stat_date = '${date}'
+                GROUP BY city, device_source, stat_date
+                ORDER BY city</textarea>
+                <div class="sql-validate-bar">
+                  <button type="button" class="btn btn-default" onclick="validateSQL()">✅ 校验 SQL</button>
+                  <span class="validate-result" id="validate-result"></span>
+                </div>
+              </div>
+            </div>
+
+            <hr class="form-divider">
+
+            <!-- === 第三步：字段配置 === -->
+            <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span>第三步：配置字段展示与筛选（SQL 校验通过后可选）</span>
+              <span class="config-summary" id="config-summary"></span>
+            </div>
+
+            <div class="field-toolbar" id="add-field-toolbar" style="display:none">
+              <input type="text" class="field-search-input" id="field-search" placeholder="🔍 搜索字段名..." oninput="filterFieldRows('field-config-list', this.value)">
+              <div class="field-toolbar-actions">
+                <button type="button" class="btn-xs" onclick="expandAllFields('field-config-list')" title="展开全部字段配置面板">📖 展开全部</button>
+                <button type="button" class="btn-xs" onclick="collapseAllFields('field-config-list')" title="折叠全部字段配置面板">📕 折叠全部</button>
+                <button type="button" class="btn-xs primary" onclick="toggleAllFilterable('field-config-list')" title="全部设为/取消筛选字段">☑️ 全选筛选</button>
+              </div>
+            </div>
+
+            <div class="field-config-list" id="field-config-list">
+              <div class="field-chips-empty">请先校验 SQL 语句，然后配置字段</div>
+            </div>
+            <input type="hidden" name="field_configs_json" id="field-configs-json" value="[]">
+
+            <hr class="form-divider">
+
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+              <a href="/app" class="btn btn-default">取消</a>
+              <button type="submit" class="btn btn-primary">💾 保存报表</button>
+            </div>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- ======= 工具集 ======= -->
+      {% if page == 'tools' %}
+      <div class="page active" id="page-tools">
+        <div class="breadcrumb">首页 &gt; <span>工具集</span></div>
+        <div class="page-header">
+          <div>
+            <div class="page-title">工具集</div>
+            <div class="page-subtitle">常用数据处理、转换与生成工具</div>
+          </div>
+        </div>
+        <div class="section-label">全部工具（共 {{ tools|length }} 个）</div>
+        <div class="tool-grid">
+          {% for tool in tools %}
+          <div class="tool-card {{ tool.accent_class }}" onclick="window.open('{{ tool.path }}', '_blank')" role="button" tabindex="0" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.open('{{ tool.path }}', '_blank'); }" aria-label="进入{{ tool.name }}">
+            <div class="tool-card-header">
+              <div class="tool-card-icon {{ tool.icon_class }}">{{ tool.icon }}</div>
+              <div class="tool-card-meta">
+                <div class="tool-card-name">{{ tool.name }}</div>
+                <div class="tool-card-tag">{{ tool.tag }}</div>
+              </div>
+            </div>
+            <div class="tool-card-desc">{{ tool.description }}</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- ======= 占位页面 ======= -->
+      {% if page == 'placeholder' %}
+      <div class="page active" id="page-placeholder">
+        <div class="breadcrumb">首页 &gt; <span>{{ placeholder_name }}</span></div>
+        <div class="page-header">
+          <div><div class="page-title">{{ placeholder_name }}</div></div>
+        </div>
+        <div class="empty-state" style="padding:120px 20px;">
+          <div class="empty-icon">📋</div>
+          <p>{{ placeholder_name }} — 暂无内容，后续将添加看板</p>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- ======= 数据源管理 ======= -->
+      {% if page == 'datasources' %}
+      <div class="page active" id="page-datasources">
+        <div class="breadcrumb">首页 &gt; <span>数据源管理</span></div>
+        <div class="page-header">
+          <div>
+            <div class="page-title">数据源管理</div>
+            <div class="page-subtitle">管理 PostgreSQL / MySQL / Doris 数据源连接</div>
+          </div>
+          {% if user.role == 'admin' %}
+          <button class="btn btn-primary" onclick="openModal('modal-add-datasource')">➕ 新增数据源</button>
+          {% endif %}
+        </div>
+        <div class="table-wrap">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>名称</th><th>类型</th><th>主机</th><th>端口</th><th>数据库</th><th>用户名</th><th>创建时间</th>{% if user.role == 'admin' %}<th>操作</th>{% endif %}</tr>
+              </thead>
+              <tbody>
+                {% for ds in datasources %}
+                <tr>
+                  <td>{{ ds.id }}</td>
+                  <td><b>{{ ds.name }}</b></td>
+                  <td><span class="tag {{ 'tag-blue' if ds.db_type == 'postgresql' else 'tag-orange' if ds.db_type == 'mysql' else 'tag-green' }}">{{ ds.db_type }}</span></td>
+                  <td>{{ ds.host }}</td><td>{{ ds.port }}</td><td>{{ ds.database }}</td><td>{{ ds.username }}</td>
+                  <td>{{ ds.created_at.strftime('%Y-%m-%d') if ds.created_at else '' }}</td>
+                  {% if user.role == 'admin' %}
+                  <td><div class="td-action">
+                    <button class="btn btn-sm btn-default" onclick="testSavedDatasource({{ ds.id }})">测试连接</button><span id="ds-row-test-result-{{ ds.id }}"></span>
+                    <button class="btn btn-sm btn-primary" onclick='openEditDatasource({{ ds.id }},{{ ds.name|asjson|safe }},{{ ds.db_type|asjson|safe }},{{ ds.host|asjson|safe }},{{ ds.port }},{{ ds.database|asjson|safe }},{{ ds.username|asjson|safe }},"")'>编辑</button>
+                    <form method="post" action="/app/datasources/{{ ds.id }}/delete" style="display:inline" onsubmit="return confirm('确定删除吗？')">
+                      <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                    </form>
+                  </div></td>
+                  {% endif %}
+                </tr>
+                {% else %}
+                <tr><td colspan="9"><div class="empty-state"><p>暂无数据源，请添加</p></div></td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+    </div><!-- /content -->
+  </div><!-- /main-body -->
+</div><!-- /main-page -->
+
+
+<!-- ====================== 弹窗区 ====================== -->
+
+<!-- 创建目录弹窗 -->
+<div class="modal-overlay" id="modal-add-dir">
+  <div class="modal" style="width:480px">
+    <div class="modal-header">
+      <h3>📁 创建目录</h3>
+      <button class="modal-close" onclick="closeModal('modal-add-dir')">✕</button>
+    </div>
+    <form method="post" action="/app/directories/create">
+    <div class="modal-body">
+      <div class="form-row single">
+        <div class="form-field">
+          <label>目录名称 <span class="required">*</span></label>
+          <input type="text" name="name" placeholder="请输入目录名称" required>
+        </div>
+      </div>
+      <div class="form-row single">
+        <div class="form-field">
+          <label>上级目录（留空则为一级目录）</label>
+          <select name="parent_id">
+            <option value="">— 一级目录（根目录）—</option>
+            {% for d in all_directories %}
+            {% if d.name.split(' / ')[-1] not in fixed_names %}
+            <option value="{{ d.id }}">{{ d.name }}</option>
+            {% endif %}
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-default" onclick="closeModal('modal-add-dir')">取消</button>
+      <button type="submit" class="btn btn-primary">创建</button>
+    </div>
+    </form>
+  </div>
+</div>
+
+<!-- 目录管理弹窗 -->
+<div class="modal-overlay" id="modal-manage-dir">
+  <div class="modal" style="width:680px">
+    <div class="modal-header">
+      <h3>🗂️ 目录管理</h3>
+      <button class="modal-close" onclick="closeModal('modal-manage-dir')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="dir-manage-actions">
+        <button class="btn btn-primary" onclick="closeModal('modal-manage-dir');openModal('modal-add-dir')">📁 创建目录</button>
+      </div>
+      <table class="dir-manage-table">
+        <thead>
+          <tr><th>目录名称</th><th>类型</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          {% for d in all_directories %}
+          <tr>
+            <td>{{ d.name }}</td>
+            <td>{{ '固定目录' if d.name.split(' / ')[-1] in fixed_names else '自定义目录' }}</td>
+            <td>
+              {% if d.name.split(' / ')[-1] not in fixed_names %}
+              <form method="post" action="/app/directories/{{ d.id }}/delete" style="display:inline" onsubmit="return confirm('确定删除目录「{{ d.name }}」吗？子目录将移到根目录，关联报表将取消目录归属。')">
+                <button type="submit" class="btn btn-sm btn-danger">删除</button>
+              </form>
+              {% else %}
+              <span class="muted-text">不可删除</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3"><div class="empty-state"><p>暂无目录</p></div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-default" onclick="closeModal('modal-manage-dir')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新增数据源弹窗 -->
+<div class="modal-overlay" id="modal-add-datasource">
+  <div class="modal">
+    <div class="modal-header"><h3>🗄️ 新增数据源</h3><button class="modal-close" onclick="closeModal('modal-add-datasource')">✕</button></div>
+    <form method="post" action="/app/datasources/create">
+    <div class="modal-body">
+      <div class="form-row"><div class="form-field"><label>名称 <span class="required">*</span></label><input type="text" name="name" required></div>
+      <div class="form-field"><label>类型 <span class="required">*</span></label><select name="db_type" id="ds-db-type" onchange="updateDsPort(this.value)"><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option><option value="doris">Doris</option></select></div></div>
+      <div class="form-row"><div class="form-field"><label>主机 <span class="required">*</span></label><input type="text" name="host" value="127.0.0.1" required></div>
+      <div class="form-field"><label>端口 <span class="required">*</span></label><input type="number" name="port" id="ds-port" value="5432" required></div></div>
+      <div class="form-row"><div class="form-field"><label>数据库 <span class="required">*</span></label><input type="text" name="database" required></div>
+      <div class="form-field"><label>用户名 <span class="required">*</span></label><input type="text" name="username" required></div></div>
+      <div class="form-row single"><div class="form-field"><label>密码 <span class="required">*</span></label><input type="password" name="password" required></div></div>
+      <button type="button" class="btn btn-default" style="margin-bottom:12px" onclick="testDatasource()">🔌 测试连接</button>
+      <span id="ds-test-result"></span>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-default" onclick="closeModal('modal-add-datasource')">取消</button><button type="submit" class="btn btn-primary">保存</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- 编辑数据源弹窗 -->
+<div class="modal-overlay" id="modal-edit-datasource">
+  <div class="modal">
+    <div class="modal-header"><h3>✏️ 编辑数据源</h3><button class="modal-close" onclick="closeModal('modal-edit-datasource')">✕</button></div>
+    <form id="edit-datasource-form" method="post">
+    <div class="modal-body">
+      <div class="form-row"><div class="form-field"><label>名称 <span class="required">*</span></label><input type="text" name="name" id="eds2-name" required></div>
+      <div class="form-field"><label>类型 <span class="required">*</span></label><select name="db_type" id="eds2-db-type"><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option><option value="doris">Doris</option></select></div></div>
+      <div class="form-row"><div class="form-field"><label>主机 <span class="required">*</span></label><input type="text" name="host" id="eds2-host" required></div>
+      <div class="form-field"><label>端口 <span class="required">*</span></label><input type="number" name="port" id="eds2-port" required></div></div>
+      <div class="form-row"><div class="form-field"><label>数据库 <span class="required">*</span></label><input type="text" name="database" id="eds2-db" required></div>
+      <div class="form-field"><label>用户名 <span class="required">*</span></label><input type="text" name="username" id="eds2-user" required></div></div>
+      <div class="form-row single"><div class="form-field"><label>密码</label><input type="password" name="password" id="eds2-pass" placeholder="不修改则留空"><span class="hint">留空保存时沿用原密码；测试连接也会使用原密码。</span></div></div>
+      <button type="button" class="btn btn-default" id="eds2-test-btn" style="margin-bottom:12px">🔌 测试连接</button>
+      <span id="eds2-test-result"></span>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-default" onclick="closeModal('modal-edit-datasource')">取消</button><button type="submit" class="btn btn-primary">保存修改</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- 编辑报表弹窗 -->
+<div class="modal-overlay" id="modal-edit-report">
+  <div class="modal modal-xl" style="width:1000px">
+    <div class="modal-header"><h3>✏️ 编辑报表</h3><button class="modal-close" onclick="closeModal('modal-edit-report')">✕</button></div>
+    <div class="modal-body" id="modal-edit-report-body" style="max-height:70vh;overflow-y:auto"><p>加载中...</p></div>
+  </div>
+</div>
+
+{% endblock %}

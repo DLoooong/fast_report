@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body %}
+
+<div id="login-page">
+  <div class="login-box">
+    <div class="login-logo">
+      <div class="icon">📊</div>
+      <h1>报表管理系统</h1>
+      <p>基于 PostgreSQL 的轻量级报表平台</p>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-error" style="margin-bottom:16px; color:#c62828; background:#ffebee; padding:8px 12px; border-radius:6px;">
+      ⚠️ {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/auth/login" autocomplete="off">
+      <div class="form-group">
+        <label>用户名</label>
+        <input type="text" name="username" placeholder="请输入用户名" autocomplete="username" required>
+      </div>
+      <div class="form-group">
+        <label>密码</label>
+        <input type="password" name="password" placeholder="请输入密码" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="login-btn">登 录</button>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

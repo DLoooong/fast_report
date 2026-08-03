@@ -1,0 +1,49 @@
+{% extends "tools/tool_base.html" %}
+{% block subtitle %}批量为每行文本添加前缀和后缀，适合生成 SQL 条件、字段列表或配置片段。{% endblock %}
+{% block content %}
+<section class="tool-card-panel">
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="prefixText">首列批量拼接</label>
+      <input type="text" id="prefixText" placeholder="输入要拼接在前面的内容">
+    </div>
+    <div class="form-group">
+      <label for="suffixText">末尾批量拼接</label>
+      <input type="text" id="suffixText" placeholder="输入要拼接在末尾的内容">
+    </div>
+  </div>
+  <div class="form-group">
+    <label for="textInput">输入文本</label>
+    <textarea id="textInput" placeholder="例如：&#10;北京&#10;上海&#10;广州"></textarea>
+  </div>
+  <div class="tool-actions">
+    <button class="tool-btn primary" onclick="concatText()">拼接</button>
+    <button class="tool-btn success" onclick="copyText()">复制</button>
+    <button class="tool-btn danger" onclick="clearText()">清空</button>
+  </div>
+</section>
+<script>
+function concatText() {
+  const prefix = document.getElementById('prefixText').value;
+  const suffix = document.getElementById('suffixText').value;
+  const textarea = document.getElementById('textInput');
+  const original = textarea.value;
+  if (!original.trim()) return alert('请先输入要处理的文本');
+  if (!prefix && !suffix) return alert('请输入要拼接的内容');
+  textarea.value = original.split('\n').map(line => prefix + line.trim() + suffix).join('\n');
+}
+
+function copyText() {
+  const textarea = document.getElementById('textInput');
+  if (!textarea.value.trim()) return alert('没有可复制的内容');
+  textarea.select();
+  document.execCommand('copy');
+}
+
+function clearText() {
+  document.getElementById('prefixText').value = '';
+  document.getElementById('suffixText').value = '';
+  document.getElementById('textInput').value = '';
+}
+</script>
+{% endblock %}

@@ -1,0 +1,242 @@
+{# 报表数据表格（v2.1 — 修复样式渲染、移除重复对接人列）#}
+
+{% if result %}
+{% set field_configs = result.field_configs or [] %}
+
+<div class="table-scroll-inner">
+  <table>
+    <thead>
+      <tr>
+        {% for col in result.columns %}
+        {% set col_cfg = namespace(found=none) %}
+        {% for fc in field_configs %}
+          {% if fc.name == col %}{% set col_cfg.found = fc %}{% endif %}
+        {% endfor %}
+        {% set cfg = col_cfg.found %}
+        {% set header = col %}
+        {% set col_width = '' %}
+        {% set col_align = '' %}
+        {% set col_visible = true %}
+        {% if cfg %}
+          {% set header = cfg.header or col %}
+          {% if cfg.display %}
+            {% set col_width = cfg.display.width or '' %}
+            {% set col_align = cfg.display.align or 'left' %}
+            {% set col_visible = cfg.display.visible if cfg.display.visible is defined else true %}
+          {% endif %}
+        {% endif %}
+        {% if col == '序号' %}
+          {% set col_align = 'center' %}
+        {% endif %}
+        {% if col_visible != false %}
+        <th style="{{ ('width:' + col_width) if col_width else '' }}{{ (';text-align:' + col_align) if col_align and col_align != 'left' else '' }}">{{ header }}</th>
+        {% endif %}
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in result.rows %}
+      <tr>
+        {% for col in result.columns %}
+        {% set col_cfg = namespace(found=none) %}
+        {% for fc in field_configs %}
+          {% if fc.name == col %}{% set col_cfg.found = fc %}{% endif %}
+        {% endfor %}
+        {% set cfg = col_cfg.found %}
+        {% set display_type = 'text' %}
+        {% set align = 'left' %}
+        {% set format = '' %}
+        {% set thresholds = [] %}
+        {% set value_map = {} %}
+        {% set link_template = '' %}
+        {% set visible = true %}
+        {% set report_name = report.name if report else '' %}
+        {% set is_fixed_issue_drilldown = col == '问题数' and ('实时质量清单' in report_name or '库表质量清单' in report_name) %}
+        {% if cfg %}
+          {% if cfg.display %}
+            {% set display_type = cfg.display.type or 'text' %}
+            {% set align = cfg.display.align or 'left' %}
+            {% set format = cfg.display.format or '' %}
+            {% set thresholds = cfg.display.thresholds or [] %}
+            {% set value_map = cfg.display.value_map or {} %}
+            {% set link_template = cfg.display.link_template or '' %}
+            {% set visible = cfg.display.visible if cfg.display.visible is defined else true %}
+          {% endif %}
+        {% endif %}
+        {% if is_fixed_issue_drilldown %}
+          {% set display_type = 'issue_drilldown' %}
+        {% endif %}
+        {% if col == '序号' %}
+          {% set align = 'center' %}
+        {% endif %}
+        {% if visible != false %}
+        {% set val = row.get(col, '') %}
+
+        {# 值映射 #}
+        {% set display_val = val %}
+        {% if value_map %}
+          {% set val_key = val|string %}
+          {% if val_key in value_map %}
+            {% set display_val = value_map[val_key] %}
+          {% endif %}
+        {% endif %}
+
+        {# 数值格式化 #}
+        {% set formatted_val = display_val %}
+        {% if format == 'percent' and display_val is not none %}
+          {% if display_val is number %}{% set formatted_val = (display_val * 100)|round(1)|string + '%' %}{% endif %}
+        {% elif format == 'decimal:1' and display_val is number %}
+          {% set formatted_val = '%0.1f' % display_val %}
+        {% elif format == 'decimal:2' and display_val is number %}
+          {% set formatted_val = '%0.2f' % display_val %}
+        {% elif format == 'thousands' and display_val is number %}
+          {% set formatted_val = '{:,.0f}'.format(display_val) %}
+        {% endif %}
+
+        <td style="text-align:{{ align }}">
+          {% if display_type == 'progress' %}
+            {% set pct_val = (val|string|replace('%', '')|trim|float) if val is not none else 0 %}
+            {% set pct_width = [[pct_val, 0]|max, 100]|min %}
+            {% set pc = namespace(color='#E53935') %}
+            {% for rule in thresholds %}
+              {% if pct_val >= rule.min and pct_val <= rule.max %}{% set pc.color = rule.color %}{% endif %}
+            {% endfor %}
+            {% if not thresholds %}
+              {% if pct_val >= 90 %}{% set pc.color = '#43A047' %}
+              {% elif pct_val >= 70 %}{% set pc.color = '#FB8C00' %}
+              {% else %}{% set pc.color = '#E53935' %}{% endif %}
+            {% endif %}
+            <div class="cell-progress">
+              <div class="progress-bar-wrap">
+                <div class="progress-fill" style="width:{{ pct_width }}%;background:{{ pc.color }}"></div>
+              </div>
+              <span class="progress-label">{{ formatted_val }}</span>
+            </div>
+          {% elif display_type == 'badge' %}
+            {% set bg = namespace(color='') %}
+            {% for rule in thresholds %}
+              {% if rule.rule_type == 'numeric' %}
+                {% set num_val = val|float if val is not none else None %}
+                {% if num_val is not none %}
+                  {% set min_ok = true %}
+                  {% set max_ok = true %}
+                  {% if rule.min_op == 'gt' %}
+                    {% set min_ok = num_val > rule.min %}
+                  {% else %}
+                    {% set min_ok = num_val >= rule.min %}
+                  {% endif %}
+                  {% if rule.max_op == 'lt' %}
+                    {% set max_ok = num_val < rule.max %}
+                  {% else %}
+                    {% set max_ok = num_val <= rule.max %}
+                  {% endif %}
+                  {% if min_ok and max_ok %}
+                    {% set bg.color = rule.color %}
+                  {% endif %}
+                {% endif %}
+              {% elif rule.rule_type == 'text' or rule.rule_type is not defined %}
+                {% set str_val = val|string %}
+                {% if rule.match_mode == 'prefix' and rule.match and str_val.startswith(rule.match) %}
+                  {% set bg.color = rule.color %}
+                {% elif rule.match_mode == 'suffix' and rule.match and str_val.endswith(rule.match) %}
+                  {% set bg.color = rule.color %}
+                {% elif rule.match_mode == 'contains' and rule.match and rule.match in str_val %}
+                  {% set bg.color = rule.color %}
+                {% elif rule.match and str_val == rule.match %}
+                  {% set bg.color = rule.color %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            <span class="cell-badge" data-bg-color="{{ bg.color }}" style="{{ 'background:' + bg.color if bg.color else '' }}">{{ formatted_val }}</span>
+          {% elif display_type == 'issue_drilldown' %}
+            {% set detail_fields = cfg.display.drilldown_fields if cfg and cfg.display and cfg.display.drilldown_fields else {} %}
+            {% set city_field = detail_fields.city or '城市' %}
+            {% set table_field = detail_fields.table_name or '英文表名' %}
+            {% set field_field = detail_fields.field_name or '字段名' %}
+            {% set rule_field = detail_fields.rule or '规则描述' %}
+            {% set city_val = row.get(city_field, row.get('城市', row.get('sscsmc', row.get('city', '')))) %}
+            {% set table_val = row.get(table_field, row.get('英文表名', row.get('表英文名', row.get('table_name', row.get('english_table_name', ''))))) %}
+            {% set field_val = row.get(field_field, row.get('字段名', row.get('字段英文名', row.get('zdm', row.get('field_name', ''))))) %}
+            {% set rule_val = row.get(rule_field, row.get('规则描述', row.get('规则', row.get('gzms', row.get('rule', ''))))) %}
+            {% set stat_date_val = row.get('统计日期', row.get('extract_date', row.get('统计时间', row.get('日期', row.get('导入日期', ''))))) %}
+            {% set issue_context = {
+              'reportId': report.id if report else 0,
+              'city': city_val,
+              'tableName': table_val,
+              'fieldName': field_val,
+              'rule': rule_val,
+              'statDate': stat_date_val,
+              'problemCount': formatted_val,
+              'chineseTableName': row.get('中文表名', row.get('chinese_table_name', row.get('表名', ''))),
+              'fieldChineseName': row.get('字段中文名', row.get('field_chinese_name', row.get('字段名', field_val))),
+              'ruleDimension': row.get('规则维度', row.get('rule_dimension', row.get('维度', row.get('dimension', '')))),
+              'ruleType': row.get('规则类型', row.get('rule_type', row.get('字段分类', row.get('field_category', '')))),
+              'ruleName': row.get('规则名称', row.get('rule_name', row.get('gzmc', row.get('规则', row.get('rule', rule_val))))),
+              'contactMethod': 'kafka对接' if stat_date_val else row.get('对接方式', row.get('contact_method', row.get('对接信息', row.get('contact_info', ''))))
+            } %}
+            {% set issue_count = val|int if val is not none and val != '' else 0 %}
+            {% if issue_count > 0 %}
+            <button type="button" class="cell-link" style="border:0;background:none;padding:0;font:inherit;cursor:pointer;font-weight:600"
+              onclick='event.stopPropagation();openIssueDrilldown({{ issue_context|asjson|safe }}, 1)'>{{ formatted_val }}</button>
+            {% else %}
+              {{ formatted_val }}
+            {% endif %}
+          {% elif display_type == 'link' %}
+            {% if val %}
+            {% set href = link_template.replace('{value}', val|string) if link_template else '#' %}
+            <a class="cell-link" href="{{ href }}" {{ 'target="_blank"' if link_template else '' }}>{{ formatted_val }}</a>
+            {% endif %}
+          {% else %}
+            {# 条件格式化 (text + thresholds) #}
+            {% set is_colored = namespace(found=false) %}
+            {% if thresholds and val is number %}
+              {% for rule in thresholds %}
+                {% if val >= rule.min and val <= rule.max and not is_colored.found %}
+                  {% set is_colored.found = true %}
+                  <span style="color:{{ rule.color }};font-weight:600">{{ formatted_val }}</span>
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {% if not is_colored.found %}{{ formatted_val }}{% endif %}
+          {% endif %}
+        </td>
+        {% endif %}
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="pagination">
+  <span>共 <b>{{ result.total }}</b> 条数据，每页 {{ result.page_size }} 条</span>
+  <div class="page-btns">
+    {% set report_id = report.id if report else 0 %}
+    {% if result.page > 1 %}
+    <button class="page-btn" hx-get="/app/reports/{{ report_id }}/data?page=1" hx-target="#report-data-{{ report_id }}" hx-swap="innerHTML">首页</button>
+    <button class="page-btn" hx-get="/app/reports/{{ report_id }}/data?page={{ result.page - 1 }}" hx-target="#report-data-{{ report_id }}" hx-swap="innerHTML">‹ 上一页</button>
+    {% else %}
+    <button class="page-btn" disabled>首页</button>
+    <button class="page-btn" disabled>‹ 上一页</button>
+    {% endif %}
+
+    {% set start_page = [result.page - 2, 1]|max %}
+    {% set end_page = [result.page + 2, result.total_pages]|min %}
+    {% for p in range(start_page, end_page + 1) %}
+    <button class="page-btn {{ 'active' if p == result.page }}" hx-get="/app/reports/{{ report_id }}/data?page={{ p }}" hx-target="#report-data-{{ report_id }}" hx-swap="innerHTML">{{ p }}</button>
+    {% endfor %}
+
+    {% if result.page < result.total_pages %}
+    <button class="page-btn" hx-get="/app/reports/{{ report_id }}/data?page={{ result.page + 1 }}" hx-target="#report-data-{{ report_id }}" hx-swap="innerHTML">下一页 ›</button>
+    <button class="page-btn" hx-get="/app/reports/{{ report_id }}/data?page={{ result.total_pages }}" hx-target="#report-data-{{ report_id }}" hx-swap="innerHTML">末页</button>
+    {% else %}
+    <button class="page-btn" disabled>下一页 ›</button>
+    <button class="page-btn" disabled>末页</button>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="empty-state">
+  <div class="empty-icon">📋</div>
+  <p>暂无数据</p>
+</div>
+{% endif %}

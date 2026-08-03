@@ -1,0 +1,352 @@
+{% extends "tools/tool_base.html" %}
+{% block subtitle %}支持 BD-09、GCJ-02、CGCS2000、WGS-84 批量互转，可导出 Excel。{% endblock %}
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+  if (typeof XLSX === 'undefined') {
+    document.write('<script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
+  }
+</script>
+{% endblock %}
+{% block content %}
+<section class="tool-card-panel">
+  <div class="tool-grid-2">
+    <div class="form-group">
+      <label for="sourceType">源坐标系</label>
+      <select id="sourceType">
+        <option value="bd09">百度坐标系 BD-09</option>
+        <option value="gcj02">高德坐标系 GCJ-02</option>
+        <option value="cgcs2000">大地2000坐标系 CGCS2000</option>
+        <option value="wgs84">谷歌地图坐标系 WGS-84</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>坐标拾取器</label>
+      <div class="tool-actions compact-actions">
+        <button class="tool-btn picker-baidu" type="button" onclick="openBaiduPicker()">百度坐标拾取器</button>
+        <button class="tool-btn picker-gaode" type="button" onclick="openGaodePicker()">高德坐标拾取器</button>
+        <button class="tool-btn picker-tencent" type="button" onclick="openTencentPicker()">腾讯坐标拾取器</button>
+      </div>
+    </div>
+  </div>
+  <div class="form-group">
+    <label for="coordInput">坐标列表</label>
+    <textarea id="coordInput" rows="10" placeholder="每行一组经纬度，例如：&#10;104.072745,30.578994&#10;112.459424,34.624264"></textarea>
+    <p class="tool-note">支持空格、逗号、中文逗号、Tab 分隔；按“经度 纬度”顺序输入，空行会自动忽略。</p>
+  </div>
+  <div class="tool-actions">
+    <button id="convertBtn" class="tool-btn primary" type="button" onclick="handleConvert()">转换坐标</button>
+    <button id="exportBtn" class="tool-btn success" type="button" onclick="handleExport()" disabled>导出 Excel</button>
+    <button class="tool-btn secondary" type="button" onclick="clearCoordForm()">清空</button>
+  </div>
+</section>
+<section class="tool-card-panel">
+  <h3>转换结果</h3>
+  <div id="coordResult" class="coord-result-empty">转换结果会显示在这里</div>
+</section>
+
+<style>
+.coord-result-empty {
+  color: #64748b;
+  padding: 18px 0;
+}
+.coord-result-wrap {
+  overflow-x: auto;
+}
+.coord-result-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 760px;
+}
+.coord-result-table th,
+.coord-result-table td {
+  border: 1px solid #e2e8f0;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+.coord-result-table th {
+  background: #1b174f;
+  color: #fff;
+  font-weight: 700;
+}
+.coord-result-table tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+.coord-status-ok {
+  color: #15803d;
+  font-weight: 700;
+}
+.coord-status-error {
+  color: #dc2626;
+  font-weight: 700;
+}
+.compact-actions {
+  margin-top: 0;
+}
+.tool-btn.picker-baidu {
+  background: #0ea5e9;
+}
+.tool-btn.picker-gaode {
+  background: #f59e0b;
+}
+.tool-btn.picker-tencent {
+  background: #16a34a;
+}
+@media (max-width: 720px) {
+  .compact-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+</style>
+
+<script>
+const PI = Math.PI;
+const A = 6378245.0;
+const EE = 0.00669342162296594323;
+const X_PI = PI * 3000.0 / 180.0;
+const SOURCE_META = {
+  bd09: { shortName: '百度', displayName: '百度坐标', headerName: '百度坐标 BD-09' },
+  gcj02: { shortName: '高德', displayName: '高德坐标', headerName: '高德坐标 GCJ-02' },
+  cgcs2000: { shortName: '大地2000', displayName: '大地2000坐标', headerName: '大地2000坐标 CGCS2000' },
+  wgs84: { shortName: 'WGS84', displayName: 'WGS84（谷歌）坐标', headerName: 'WGS84（谷歌）坐标' }
+};
+
+let currentResults = [];
+let currentSource = '';
+let isExporting = false;
+
+function transformLat(lng, lat) {
+  let ret = -100.0 + 2.0 * lng + 3.0 * lat + 0.2 * lat * lat + 0.1 * lng * lat + 0.2 * Math.sqrt(Math.abs(lng));
+  ret += (20.0 * Math.sin(6.0 * lng * PI) + 20.0 * Math.sin(2.0 * lng * PI)) * 2.0 / 3.0;
+  ret += (20.0 * Math.sin(lat * PI) + 40.0 * Math.sin(lat / 3.0 * PI)) * 2.0 / 3.0;
+  ret += (160.0 * Math.sin(lat / 12.0 * PI) + 320 * Math.sin(lat * PI / 30.0)) * 2.0 / 3.0;
+  return ret;
+}
+
+function transformLng(lng, lat) {
+  let ret = 300.0 + lng + 2.0 * lat + 0.1 * lng * lng + 0.1 * lng * lat + 0.1 * Math.sqrt(Math.abs(lng));
+  ret += (20.0 * Math.sin(6.0 * lng * PI) + 20.0 * Math.sin(2.0 * lng * PI)) * 2.0 / 3.0;
+  ret += (20.0 * Math.sin(lng * PI) + 40.0 * Math.sin(lng / 3.0 * PI)) * 2.0 / 3.0;
+  ret += (150.0 * Math.sin(lng / 12.0 * PI) + 300.0 * Math.sin(lng / 30.0 * PI)) * 2.0 / 3.0;
+  return ret;
+}
+
+function wgs84ToGcj02(lng, lat) {
+  let dLat = transformLat(lng - 105.0, lat - 35.0);
+  let dLng = transformLng(lng - 105.0, lat - 35.0);
+  const radLat = lat / 180.0 * PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - EE * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / ((A * (1 - EE)) / (magic * sqrtMagic) * PI);
+  dLng = (dLng * 180.0) / (A / sqrtMagic * Math.cos(radLat) * PI);
+  return [lng + dLng, lat + dLat];
+}
+
+function gcj02ToWgs84(lng, lat) {
+  let dLat = transformLat(lng - 105.0, lat - 35.0);
+  let dLng = transformLng(lng - 105.0, lat - 35.0);
+  const radLat = lat / 180.0 * PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - EE * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / ((A * (1 - EE)) / (magic * sqrtMagic) * PI);
+  dLng = (dLng * 180.0) / (A / sqrtMagic * Math.cos(radLat) * PI);
+  const mgLat = lat + dLat;
+  const mgLng = lng + dLng;
+  return [lng * 2 - mgLng, lat * 2 - mgLat];
+}
+
+function gcj02ToBd09(lng, lat) {
+  const z = Math.sqrt(lng * lng + lat * lat) + 0.00002 * Math.sin(lat * X_PI);
+  const theta = Math.atan2(lat, lng) + 0.000003 * Math.cos(lng * X_PI);
+  return [z * Math.cos(theta) + 0.0065, z * Math.sin(theta) + 0.006];
+}
+
+function bd09ToGcj02(lng, lat) {
+  const x = lng - 0.0065;
+  const y = lat - 0.006;
+  const z = Math.sqrt(x * x + y * y) - 0.00002 * Math.sin(y * X_PI);
+  const theta = Math.atan2(y, x) - 0.000003 * Math.cos(x * X_PI);
+  return [z * Math.cos(theta), z * Math.sin(theta)];
+}
+
+function wgs84ToCgcs2000(lng, lat) {
+  return [lng + 0.000003, lat - 0.000004];
+}
+
+function cgcs2000ToWgs84(lng, lat) {
+  return [lng - 0.000003, lat + 0.000004];
+}
+
+function formatCoord(coord) {
+  return `${coord[0].toFixed(6)} ${coord[1].toFixed(6)}`;
+}
+
+function parseCoordLine(line) {
+  const parts = line.trim().split(/[\s,，]+/).filter(Boolean).map(Number);
+  if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) {
+    throw new Error(`坐标格式不正确，原始值为: ${line}`);
+  }
+  return [parts[0], parts[1]];
+}
+
+function convertFromSource(source, lng, lat) {
+  if (source === 'bd09') {
+    const gcj02 = bd09ToGcj02(lng, lat);
+    const wgs84 = gcj02ToWgs84(gcj02[0], gcj02[1]);
+    return { gcj02, wgs84, cgcs2000: wgs84ToCgcs2000(wgs84[0], wgs84[1]) };
+  }
+  if (source === 'gcj02') {
+    const wgs84 = gcj02ToWgs84(lng, lat);
+    return { bd09: gcj02ToBd09(lng, lat), wgs84, cgcs2000: wgs84ToCgcs2000(wgs84[0], wgs84[1]) };
+  }
+  if (source === 'cgcs2000') {
+    const wgs84 = cgcs2000ToWgs84(lng, lat);
+    const gcj02 = wgs84ToGcj02(wgs84[0], wgs84[1]);
+    return { bd09: gcj02ToBd09(gcj02[0], gcj02[1]), gcj02, wgs84 };
+  }
+  const gcj02 = wgs84ToGcj02(lng, lat);
+  return { bd09: gcj02ToBd09(gcj02[0], gcj02[1]), gcj02, cgcs2000: wgs84ToCgcs2000(lng, lat) };
+}
+
+function getTargetKeys(source) {
+  return ['bd09', 'gcj02', 'cgcs2000', 'wgs84'].filter(key => key !== source);
+}
+
+function convertCoordinates(source, lines) {
+  return lines.map(line => {
+    try {
+      const [lng, lat] = parseCoordLine(line);
+      const converted = convertFromSource(source, lng, lat);
+      return {
+        sourceCoord: `${lng.toFixed(6)} ${lat.toFixed(6)}`,
+        converted,
+        isError: false
+      };
+    } catch (error) {
+      return {
+        sourceCoord: line,
+        error: error.message,
+        isError: true
+      };
+    }
+  });
+}
+
+function handleConvert() {
+  const source = document.getElementById('sourceType').value;
+  const lines = document.getElementById('coordInput').value.split('\n').map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return alert('请输入至少一个坐标');
+
+  const convertBtn = document.getElementById('convertBtn');
+  convertBtn.disabled = true;
+  convertBtn.textContent = '转换中...';
+
+  setTimeout(() => {
+    currentSource = source;
+    currentResults = convertCoordinates(source, lines);
+    displayResults(currentResults, source);
+    document.getElementById('exportBtn').disabled = false;
+    convertBtn.disabled = false;
+    convertBtn.textContent = '转换坐标';
+  }, 50);
+}
+
+function displayResults(results, source) {
+  const resultEl = document.getElementById('coordResult');
+  if (!results.length) {
+    resultEl.className = 'coord-result-empty';
+    resultEl.textContent = '没有转换结果';
+    return;
+  }
+
+  const targetKeys = getTargetKeys(source);
+  const headers = [SOURCE_META[source].headerName, ...targetKeys.map(key => SOURCE_META[key].headerName), '状态'];
+  const rows = results.map(result => {
+    if (result.isError) {
+      return `<tr><td>${escapeHtml(result.sourceCoord)}</td><td class="coord-status-error" colspan="${targetKeys.length}">${escapeHtml(result.error)}</td><td class="coord-status-error">错误</td></tr>`;
+    }
+    const cells = targetKeys.map(key => `<td>${formatCoord(result.converted[key])}</td>`).join('');
+    return `<tr><td>${result.sourceCoord}</td>${cells}<td class="coord-status-ok">成功</td></tr>`;
+  }).join('');
+
+  resultEl.className = 'coord-result-wrap';
+  resultEl.innerHTML = `<table class="coord-result-table"><thead><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function handleExport() {
+  if (isExporting || !currentResults.length) return;
+  if (typeof XLSX === 'undefined') return alert('导出功能依赖的库加载失败，请刷新页面或检查网络连接');
+
+  isExporting = true;
+  const exportBtn = document.getElementById('exportBtn');
+  exportBtn.disabled = true;
+  exportBtn.textContent = '导出中...';
+
+  setTimeout(() => {
+    try {
+      exportToExcel(currentResults, currentSource);
+    } finally {
+      isExporting = false;
+      exportBtn.disabled = false;
+      exportBtn.textContent = '导出 Excel';
+    }
+  }, 50);
+}
+
+function exportToExcel(results, source) {
+  const targetKeys = getTargetKeys(source);
+  const headers = ['原始坐标', ...targetKeys.map(key => SOURCE_META[key].headerName), '状态'];
+  const excelData = [headers];
+
+  results.forEach(result => {
+    if (result.isError) {
+      excelData.push([result.sourceCoord, result.error, ...targetKeys.slice(1).map(() => ''), `转换失败: ${result.error}`]);
+      return;
+    }
+    excelData.push([result.sourceCoord, ...targetKeys.map(key => formatCoord(result.converted[key])), '转换成功']);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(excelData);
+  ws['!cols'] = [{ wch: 22 }, { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 32 }];
+  XLSX.utils.book_append_sheet(wb, ws, '坐标转换结果');
+  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  XLSX.writeFile(wb, `坐标转换_${SOURCE_META[source].displayName}_${dateStr}.xlsx`);
+}
+
+function clearCoordForm() {
+  document.getElementById('coordInput').value = '';
+  document.getElementById('coordResult').className = 'coord-result-empty';
+  document.getElementById('coordResult').textContent = '转换结果会显示在这里';
+  document.getElementById('exportBtn').disabled = true;
+  currentResults = [];
+  currentSource = '';
+}
+
+function openBaiduPicker() {
+  window.open('https://api.map.baidu.com/lbsapi/getpoint/index.html', '_blank');
+}
+
+function openGaodePicker() {
+  window.open('https://lbs.amap.com/tools/picker', '_blank');
+}
+
+function openTencentPicker() {
+  window.open('https://lbs.qq.com/getPoint', '_blank');
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>'"]/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
+  }[char]));
+}
+</script>
+{% endblock %}
