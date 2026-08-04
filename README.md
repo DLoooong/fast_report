@@ -8,6 +8,8 @@
 
 ## ✨ 功能特性
 
+### 报表子系统
+
 - **动态报表**：一条 SQL 生成一个报表页面，运行时替换 `${date}`/`${start_date}` 等日期变量
 - **字段配置**：可视化配置列名、对齐、宽度、排序、阈值染色、值映射、下拉/日期筛选
 - **多数据源**：内置 PostgreSQL，可扩展配置 MySQL / Doris 等外部数据源（含连接测试）
@@ -15,6 +17,20 @@
 - **权限管控**：目录级、导航级、报表级三级权限；管理员 / 普通用户角色
 - **Excel 导出**：报表结果一键导出
 - **只读校验**：执行前强制校验 SQL 仅含 `SELECT`/`WITH`，拦截写操作与多语句
+
+### 工具箱 (Toolbox)
+
+内置常用开发辅助工具，无需额外软件即可完成日常数据处理任务：
+
+| 工具 | 说明 |
+|---|---|
+| **地图坐标系转换工具** | WGS84、GCJ02、BD09 坐标系互转，适用于地图数据校准与核验 |
+| **文本批量拼接工具** | 批量拼接文本前后缀、分隔符和换行，快速生成 SQL 条件或配置片段 |
+| **时间戳转换工具** | 秒级、毫秒级时间戳与日期时间互转，并可快速获取当前时间戳 |
+| **JSON 数据解析工具** | 解析 JSON 数据，提取关键字段并支持表格化查看 |
+| **Excel 转 DDL 生成工具** | 读取 Excel 字段模板，生成 Hive 或 PostgreSQL 建表 DDL（含模板下载） |
+
+工具箱通过导航栏"工具箱"入口访问，与报表子系统共用同一套登录与权限体系。
 
 ## 🧱 技术栈
 
@@ -40,9 +56,11 @@
 │   ├── database.py         # 数据库连接与游标管理
 │   ├── routes/             # 路由：auth / reports / directories / datasources / users / tools
 │   └── services/           # 服务层：report / permissions / excel_service
-├── templates/             # Jinja2 模板
+├── templates/
+│   ├── tools/              # 工具箱页面模板（5 个工具）
+│   └── partials/           # 可复用模板片段
 ├── static/                # 静态资源 (css/js)
-└── resources/             # 模板文件 (template.xlsx)
+└── resources/             # 模板文件 (template.xlsx，供 Excel→DDL 工具下载)
 ```
 
 ## 🚀 快速开始
@@ -119,27 +137,6 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 - 报表 SQL 执行前经过 `ensure_readonly_sql` 校验，仅允许单条 `SELECT`/`WITH`，拦截 `INSERT/UPDATE/DROP` 等写操作与多语句。
 - 筛选条件通过 **参数化占位符** 拼接到外层 `WHERE`，避免字符串拼接注入。
 - `SECRET_KEY` 未设置时每次启动随机生成（会话会失效），生产环境务必在 `.env` 中固定。
-
-## 🔧 安全与待优化（开源前已修复 / 待后续）
-
-本项目已针对开源做了一轮清理与加固，以下为关键项：
-
-**已修复**
-- 删除项目私有文档（`.trae`、过期 `overview.md`、`debug-*.md`）、运行日志 `app.log`（含内网 IP）、缓存与 Excel 临时锁文件
-- 移除 `app/services/report.py` 中重复定义的 `execute_report_sql`（旧版用字符串拼接注入参数，存在 SQL 注入隐患）及无用的 `inject_where_clause`
-- 移除前端他项目残留代码：`app.js` 中 4 个零引用函数（`filterQualityDashboard` 等）、`style.css` 中整段 "Contact Modal" 死样式
-- 修复 `app.js` 非多选错误分支将 `data.error` 直接拼入 `innerHTML` 的 **XSS** 漏洞（改用 `escHtml` 转义）
-- 修复用户管理页 **Toast 提示静默丢失**：原代码按 `id="umToastContainer"` 查找容器但该元素不存在，现改为按 `.um-toast-container` class 查找并在缺失时自动创建
-- `config.py` 的 `DB_PASSWORD` 默认值 `"123456"` 已移除（不再内置弱密码）
-- `init_schema.sql` 默认管理员密码由明文 `123456` 改为 **PBKDF2 哈希**（默认 `admin / admin123456`）
-
-**建议后续优化**
-- **前端工程化**：`app.js`（~118KB）、`style.css`（~89KB）为巨型全局文件，建议按模块拆分、引入构建工具
-- **UI 体验**：补充空数据状态（empty state）、统一 loading 态、移动端响应式适配、统一的 toast/弹窗层级管理
-- **HTMX 本地化**：将 CDN 依赖改为本地静态资源，适配内网部署
-- **配置校验**：启动时对 `.env` 关键项做校验并给出友好提示
-- **测试**：当前仅有 `pytest` 依赖，建议补充核心服务（报表执行、权限）的单元测试
-- **依赖精简**：`pytest` 属于开发依赖，建议拆分至 `requirements-dev.txt`
 
 ## 📄 License
 
